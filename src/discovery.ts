@@ -223,7 +223,7 @@ export async function isApplicationRunning(appPath: string): Promise<boolean> {
   }
 }
 
-export function allowedTarget(target: { type: string; url: string }, fixtureOrigin?: string): boolean {
+export function allowedTarget(target: { type: string; url: string }, fixtureOrigin?: string, allowLocalHttp = false): boolean {
   if (target.type !== 'page') return false;
   try {
     const url = new URL(target.url);
@@ -235,7 +235,8 @@ export function allowedTarget(target: { type: string; url: string }, fixtureOrig
       /^\/c(?:\/|\/(?:[0-9a-f-]{36}|_new)(?:\/.*)?)?$/i.test(url.pathname) ||
       /^\/(?:forked|view|battle)\/.*$/i.test(url.pathname)
     );
-    return url.protocol === 'https:' && url.hostname === '127.0.0.1' && !!url.port && pathAllowed && !url.username && !url.password;
+    const protocolAllowed = url.protocol === 'https:' || (allowLocalHttp && url.protocol === 'http:');
+    return protocolAllowed && url.hostname === '127.0.0.1' && Number(url.port) > 0 && pathAllowed && !url.username && !url.password;
   } catch { return false; }
 }
 
@@ -243,12 +244,16 @@ const verifiedPortCache = new Map<string, { valid: boolean; expiresAt: number }>
 
 export type PageServiceKind = 'local' | 'unlisted' | 'foreign';
 
-export async function inspectPageService(url: string, appPath: string): Promise<PageServiceKind> {
-  if (!allowedTarget({ type: 'page', url })) return 'foreign';
-  const port = Number(new URL(url).port);
+export async function inspectPageService(url: string, appPath: string, allowLocalHttp = false): Promise<PageServiceKind> {
+  if (!allowedTarget({ type: 'page', url }, undefined, allowLocalHttp)) return 'foreign';
+  const page = new URL(url);
+  const port = Number(page.port);
+  // 2.40 serves its UI over HTTP. Require a fresh, exact language_server owner
+  // for each new HTTP attachment, independent of cached HTTPS checks.
+  const http = page.protocol === 'http:';
   const cacheKey = `${appPath}:${port}`;
   const now = Date.now();
-  const cached = verifiedPortCache.get(cacheKey);
+  const cached = http ? undefined : verifiedPortCache.get(cacheKey);
   if (cached && cached.expiresAt > now) return cached.valid ? 'local' : 'foreign';
 
   let listeners = '';
@@ -280,10 +285,10 @@ export async function inspectPageService(url: string, appPath: string): Promise<
       if (!line.startsWith('n')) return false;
       const binPath = line.slice(1);
       return binPath === join(appPath, 'Contents', 'Resources', 'bin', 'language_server') ||
-        binPath.startsWith(appPath + '/Contents/');
+        (!http && binPath.startsWith(appPath + '/Contents/'));
     });
     if (valid) {
-      verifiedPortCache.set(cacheKey, { valid: true, expiresAt: now + 60_000 });
+      if (!http) verifiedPortCache.set(cacheKey, { valid: true, expiresAt: now + 60_000 });
       return 'local';
     }
     verifiedPortCache.delete(cacheKey);
@@ -294,8 +299,8 @@ export async function inspectPageService(url: string, appPath: string): Promise<
   }
 }
 
-export async function verifyPageService(url: string, appPath: string): Promise<boolean> {
-  return (await inspectPageService(url, appPath)) === 'local';
+export async function verifyPageService(url: string, appPath: string, allowLocalHttp = false): Promise<boolean> {
+  return (await inspectPageService(url, appPath, allowLocalHttp)) === 'local';
 }
 
 const verifiedLsPidPortsCache = new Map<string, { ports: number[]; expiresAt: number }>();

@@ -8,7 +8,10 @@ import { CDP, assertLoopback } from './dist/cdp.js';
 const app = '/Applications/Antigravity.app';
 const profile = join(homedir(), 'Library/Application Support/Antigravity');
 const worldName = 'antigravity-zh-display';
-const runtimeId = 'antigravity-zh-2350';
+const runtimeId = 'antigravity-zh-0.1.2';
+// Keep the real origin (including its scheme) through discovery and isolated-world startup.
+const allowLocalHttp = true;
+const launcherTarget = target => allowedTarget(target, undefined, allowLocalHttp);
 const [engine, raw] = await Promise.all([
   readFile(new URL('./engine.js', import.meta.url), 'utf8'),
   readFile(new URL('./dict.json', import.meta.url), 'utf8'),
@@ -58,7 +61,7 @@ function sourceFor(origin) {
 
 async function attach(target, endpoint) {
   const url = new URL(target.url);
-  if (!allowedTarget(target) || !await verifyPageService(url.href, app)) return;
+  if (!launcherTarget(target) || !await verifyPageService(url.href, app, allowLocalHttp)) return;
   const ws = assertLoopback(target.webSocketDebuggerUrl);
   if (Number(ws.port) !== endpoint.port || ws.search || ws.hash ||
       ws.pathname !== `/devtools/page/${target.id}`) return;
@@ -67,7 +70,7 @@ async function attach(target, endpoint) {
     await cdp.connect();
     const tree = (await cdp.send('Page.getFrameTree')).frameTree.frame;
     const live = new URL(tree.url);
-    if (live.origin !== url.origin || !allowedTarget({...target, url: live.href})) { cdp.close(); return; }
+    if (live.origin !== url.origin || !launcherTarget({...target, url: live.href})) { cdp.close(); return; }
     const source = sourceFor(live.origin);
     const {identifier} = await cdp.send('Page.addScriptToEvaluateOnNewDocument', {source, worldName});
     const {executionContextId} = await cdp.send('Page.createIsolatedWorld', {frameId: tree.id, worldName});
@@ -75,7 +78,7 @@ async function attach(target, endpoint) {
     sessions.set(target.id, {cdp, identifier, origin: live.origin});
     failures.delete(target.id);
     cdp.once('disconnected', () => { sessions.delete(target.id); });
-    log('已接入官方窗口');
+    log(`已接入官方窗口（${live.protocol.slice(0, -1)} 回环）`);
   } catch {
     cdp.close();
     failures.set(target.id, Date.now() + 8000);
@@ -117,7 +120,7 @@ async function main() {
       for (const [id, session] of sessions) {
         if (!live.has(id)) { sessions.delete(id); session.cdp.close(); }
       }
-      await Promise.all(list.filter(t => allowedTarget(t) && t.webSocketDebuggerUrl &&
+      await Promise.all(list.filter(t => launcherTarget(t) && t.webSocketDebuggerUrl &&
         !sessions.has(t.id) && (!failures.has(t.id) || failures.get(t.id) < Date.now()))
         .slice(0, 16).map(target => attach(target, endpoint).catch(() => {})));
       await delay(1600);

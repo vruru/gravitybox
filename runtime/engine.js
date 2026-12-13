@@ -9,8 +9,8 @@
   if(options.conservative&&/^\/(?:oauth|auth|login|sign-in)(?:\/|$)/i.test(location.pathname))return;
   // Recognize the actual system-settings shell, then admit only its content pane.
   // Project navigation, editable values, chat and code keep their existing protection.
-  const SETTINGS_SCREEN_RE=/^(General|App|AppSettings|Application|Appearance|Account|Accounts|Plan|Notifications|NotificationSettings|Notification Settings|Models|ModelsAndUsage|Models & Usage|KeyboardShortcuts|Shortcuts|Customizations|Editor|Tab|Browser|Developer|Project 4K|Jetski Chat|Provide Feedback|Project General|Project Folders|Project Agent|Permissions)$/i;
-  const BASE_SETTINGS_NAV_KEYS=['General','通用','App','应用','Application','App Settings','应用设置','Appearance','外观','Notifications','通知','Notification Settings','通知设置','Models','Models & Usage','模型','模型与使用量','模型与用量','驱动模型','Keyboard Shortcuts','Keyboard shortcuts','Shortcuts','快捷键','键盘快捷键','键盘快捷方式','Account','Accounts','账户','账号','Plan','计划','规划','Permissions','权限','Customizations','自定义','Editor','Editor Settings','编辑器','编辑器设置','Tab','Tab 键补全','标签页','Browser','浏览器','Developer','开发者','Provide Feedback','提供反馈'];
+  const SETTINGS_SCREEN_RE=/^(General|App|AppSettings|Application|Appearance|Account|Accounts|Plan|Notifications|NotificationSettings|Notification Settings|Credentials|Environment|Models|ModelsAndUsage|Models & Usage|KeyboardShortcuts|Shortcuts|Customizations|Editor|Tab|Browser|Developer|Project 4K|Jetski Chat|Provide Feedback|Project General|Project Folders|Project Agent|Permissions)$/i;
+  const BASE_SETTINGS_NAV_KEYS=['General','通用','App','应用','Application','App Settings','应用设置','Appearance','外观','Notifications','通知','Notification Settings','通知设置','Environment','运行环境','Models','Models & Usage','模型','模型与使用量','模型与用量','驱动模型','Keyboard Shortcuts','Keyboard shortcuts','Shortcuts','快捷键','键盘快捷键','键盘快捷方式','Account','Accounts','账户','账号','Plan','计划','规划','Permissions','权限','Customizations','自定义','Editor','Editor Settings','编辑器','编辑器设置','Tab','Tab 键补全','标签页','Browser','浏览器','Developer','开发者','Provide Feedback','提供反馈'];
   const SETTINGS_NAV_SET=new Set(BASE_SETTINGS_NAV_KEYS.map(s=>s.toLowerCase()));
   const normalize = s => s.replace(/\s+/g, ' ').trim();
   const nodeSlots = new WeakMap();
@@ -507,7 +507,7 @@
      protection markers, data-testid) invalidates the element, and therefore its recorded subtree. */
   const protectionTokens = new WeakMap();
   const PROTECTIVE_CLASSES = new Set(['chat-message', 'message-content', 'conversation-title', 'terminal', 'output-view', 'debug-console', 'code-view', 'artifact-container', 'model-item', 'markdown', 'markdown-frontmatter', 'markdown-alert-title', 'notebook-markdown-cell', 'prose', 'file-tree', 'monaco-editor', 'xterm', 'gravitybox-project-name']);
-  const PROTECTION_ATTRS = ['class', 'role', 'contenteditable', 'data-testid', 'data-gravitybox-protect', 'data-gravitybox-user-content', 'data-gravitybox-user-name', 'data-message-id', 'data-message-author-role', 'href'];
+  const PROTECTION_ATTRS = ['class', 'role', 'contenteditable', 'data-testid', 'data-project-selection', 'data-gravitybox-protect', 'data-gravitybox-user-content', 'data-gravitybox-user-name', 'data-message-id', 'data-message-author-role', 'href'];
   const PROTECTION_ATTR_SET = new Set(PROTECTION_ATTRS);
   const OBSERVER_ATTR_FILTER = [...TRANSLATABLE_ATTRS, ...PROTECTION_ATTRS];
   function isProtectedHref(el) {
@@ -525,7 +525,7 @@
       '|' + (el.hasAttribute('data-gravitybox-protect') ? 'p' : '') + (el.hasAttribute('data-gravitybox-user-content') ? 'u' : '') + (el.hasAttribute('data-gravitybox-user-name') ? 'n' : '') +
       '|' + (el.hasAttribute('data-message-id') ? 'm' : '') + (el.hasAttribute('data-message-author-role') ? 'a' : '') +
       '|' + isProtectedHref(el) +
-      '|' + (el.getAttribute('data-testid') || '');
+      '|' + (el.getAttribute('data-testid') || '') + '|' + (el.getAttribute('data-project-selection') || '');
   }
   function protectionChanged(el) {
     const token = protectionToken(el);
@@ -616,7 +616,10 @@
     if (!el.closest('[role="dialog"]')) return false;
     return projectNames.has(normalize(originalText(el)));
   }
+  // Only these states render built-in labels. A real project may itself be named "No Project".
+  const PROJECT_PLACEHOLDER = 'button[data-testid="project-selector-trigger"]:is([data-project-selection="standalone"],[data-project-selection="magicWorkspace"],[data-project-selection="none"])';
   function isProtectedElement(el, scan = 0) {
+    if (matches(el, PROJECT_PLACEHOLDER) && !el.matches(USER_CONTENT + ',[data-gravitybox-protect],[contenteditable],[data-message-id],[data-message-author-role],.gravitybox-project-name')) return false;
     if (matches(el, PROTECTED_CORE)) return true;
     if (isDialogProjectButton(el)) return true;
     if (matches(el, '[data-testid*="model"]:not([data-testid^="shortcut-row-"])')) {
@@ -631,6 +634,10 @@
     if(inSystemSettings(element,scan)&&ancestors(element).some(el=>el.classList?.contains('font-mono')&&/^(pre|pre-wrap|break-spaces)$/.test(el.style.whiteSpace)))return true;
     if (isRelativeTimeBadge(element)) return false;
     if (modelUiLabel(element)) return false;
+    // A saved credential label or a typed host can coincide with a dictionary entry.
+    if (element.closest('[data-testid^="credential-row-"],[data-testid="credential-host-chips"]') &&
+        !element.closest('button[data-testid^="credential-rotate-"],button[data-testid^="credential-delete-"]')) return true;
+    if (element.closest('[data-testid="delete-credential-modal"] strong')) return true;
     if (userNamed(element) || settingsProjectName(element,scan)) return true;
     const cached = blockedCache.get(element);
     if (cached !== undefined && cached.scan === scan) return cached.val;
@@ -1898,6 +1905,18 @@
       replace: (_, name) => `欢迎回来，${name}。今天想从哪里开始？`
     },
     {
+      key: "Hey {name}, what should we build today?",
+      pattern: /^Hey ([^\r\n]{1,80}), what should we build today\?$/i,
+      guard: (el) => Boolean(el?.closest?.('h1,h2,[role="heading"]')),
+      replace: (_, name) => `你好，${name}。今天想做点什么？`
+    },
+    {
+      key: "Good to see you, {name}. What's next?",
+      pattern: /^Good to see you, ([^\r\n]{1,80})\. What['’]s next\?$/i,
+      guard: (el) => Boolean(el?.closest?.('h1,h2,[role="heading"]')),
+      replace: (_, name) => `很高兴见到你，${name}。接下来想做什么？`
+    },
+    {
       key: "Loading {name}...",
       pattern: /^Loading\s+(.+?)(?:\.\.\.|…)$/i,
       replace: (_, n) => `正在加载 ${nestedLabel(n)}...`
@@ -2596,6 +2615,8 @@
     // These first-party controls have no UI ancestor. Keep the exception exact so arbitrary
     // form metadata outside known UI (including the unknown-area fixture) remains untouched.
     if (attribute==='placeholder' && element.matches('input') && normalize(original)==='Search customizations...') return true;
+    if (element.matches('input[data-testid="settings-search-input"]') && normalize(original)==='Search settings') return true;
+    if (attribute==='aria-label' && normalize(original)==='Announcements and tips') return true;
     if (attribute==='aria-label' && normalize(original)==='Customizations views') return true;
     return Boolean(element.closest(UI));
   }
@@ -2972,6 +2993,9 @@
         if (node.hasAttribute(attr)) updateValue(node, attr, scan);
       const isConvoRow = matches(node, '[data-testid="conversation-row-sidebar"],[data-testid*="conversation-row"],a[href^="/c/"],a[href*="/c/"]');
       if (blocked(node, scan)) {
+        if (matches(node, '[data-testid^="credential-row-"]')) {
+          for (const control of node.querySelectorAll('button[data-testid^="credential-rotate-"],button[data-testid^="credential-delete-"]')) queue.add(control);
+        }
         if (isConvoRow) for (const badge of node.querySelectorAll('span,time')) if (isRelativeTimeBadge(badge)) queue.add(badge);
         if (isConvoRow) for (const control of node.querySelectorAll('button,[role="button"]')) queue.add(control);
         if (node.closest('[data-testid*="model"]')) for (const label of node.querySelectorAll('span,p,h1,h2,h3,h4,div')) if (modelUiLabel(label)) queue.add(label);
